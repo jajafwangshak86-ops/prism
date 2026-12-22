@@ -9,6 +9,7 @@ import {
 } from "@/lib/horizon";
 import CopyButton from "@/components/CopyButton";
 import {
+  getContractInfo,
   getContractWasmInfo,
   getInvocationReturnValue,
   getTransactionEvents,
@@ -161,6 +162,20 @@ export default async function TxPage({ params }: Props) {
       : null;
   const eventSpecs = specContractIds.flatMap(
     (id) => specs.get(id)?.events ?? []
+  );
+
+  // SAC contracts emit amounts in stroops; collect their IDs so EventLog can
+  // show the decimal form alongside the raw value.
+  const sacContractIds = new Set<string>(
+    await Promise.all(
+      specContractIds.map(async (id) => {
+        const result = await getContractInfo(id);
+        return result.status === "found" &&
+          result.info.executable === "stellar_asset"
+          ? id
+          : null;
+      })
+    ).then((ids) => ids.filter((id): id is string => id !== null))
   );
 
   // Non-Soroban transactions have no invocation panel, so their operations
@@ -507,14 +522,38 @@ export default async function TxPage({ params }: Props) {
             <div className="border-b border-prism-border pb-3 mb-4">
               <p className="text-prism-muted text-sm mb-2">Arguments</p>
               <div className="space-y-1">
-                {invocation.args.map((a, i) => (
-                  <p
-                    key={i}
-                    className="text-xs font-mono text-prism-muted break-all"
-                  >
-                    {a}
-                  </p>
-                ))}
+                {(() => {
+                  const fnSpec = specs
+                    .get(invocation.contractId)
+                    ?.functions.find(
+                      (f) => f.name === invocation.functionName
+                    );
+                  const inputs =
+                    fnSpec && fnSpec.inputs.length === invocation.args.length
+                      ? fnSpec.inputs
+                      : null;
+                  return invocation.args.map((a, argIdx) => (
+                    <div key={argIdx} className="flex gap-2 text-xs">
+                      {inputs ? (
+                        <>
+                          <span className="text-prism-muted shrink-0 font-mono">
+                            {inputs[argIdx].name}
+                            <span className="opacity-60">
+                              {" "}({inputs[argIdx].type})
+                            </span>
+                          </span>
+                          <span className="font-mono text-prism-strong break-all">
+                            {a}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="font-mono text-prism-muted break-all">
+                          {a}
+                        </span>
+                      )}
+                    </div>
+                  ));
+                })()}
               </div>
             </div>
           )}
@@ -543,7 +582,7 @@ export default async function TxPage({ params }: Props) {
       {events.length > 0 && (
         <div className="mt-6 rounded-xl border border-prism-border bg-prism-surface p-6">
           <h2 className="text-lg font-semibold mb-4">Events</h2>
-          <EventLog events={events} specs={eventSpecs} showMeta={false} />
+          <EventLog events={events} specs={eventSpecs} showMeta={false} showContract sacContracts={sacContractIds} />
         </div>
       )}
 
